@@ -1,24 +1,116 @@
-# Builder - Project 9
+# پروژه سازنده - پروژه ۹ ساختمان داده و الگوریتم‌ها
 
-## Run
-```bash
-python builder.py
-python builder.py --changed src/ui.c,src/core.c
-python -m unittest -v
+این برنامه یک نمونه آموزشی و ساده از سیستم ساخت نرم‌افزار است. هدف آن نمایش وابستگی بین بخش‌های یک پروژه و پیدا کردن ترتیب درست ساخت آن‌هاست.
+
+## پیش‌نیازها
+
+- پایتون نسخه ۳.۱۰ یا جدیدتر
+- نرم‌افزار اصلی Graphviz
+- کتابخانه پایتون `graphviz`
+
+**نکته مهم:** نصب کتابخانه با `pip` به‌تنهایی کافی نیست. باید نرم‌افزار اصلی Graphviz هم نصب باشد تا دستور `dot` در سیستم وجود داشته باشد.
+
+## نصب در ویندوز
+
+۱. از صفحه رسمی دانلود Graphviz وارد بخش Windows شوید و فایل نصب ۶۴ بیتی با پسوند `.exe` را دریافت کنید:
+
+https://graphviz.org/download/
+
+۲. فایل نصب را اجرا کنید و مراحل نصب را با تنظیمات پیش‌فرض ادامه دهید.
+
+۳. پوشه `bin` محل نصب Graphviz را به متغیر محیطی `Path` اضافه کنید. مسیر معمولاً شبیه این است:
+
+```text
+C:\Program Files\Graphviz\bin
 ```
 
-No external Python packages are needed.
+اگر Graphviz در مسیر دیگری نصب شده، همان مسیر واقعی پوشه `bin` را وارد کنید.
 
-## Buildfile format
+برای اضافه کردن مسیر به `Path`:
+
+- در Start عبارت `Environment Variables` را جست‌وجو کنید.
+- گزینه `Edit the system environment variables` را باز کنید.
+- روی `Environment Variables` بزنید.
+- در بخش `User variables`، گزینه `Path` را انتخاب و `Edit` را باز کنید.
+- `New` را بزنید و مسیر پوشه `bin` را وارد کنید.
+- پنجره‌ها را با `OK` ببندید و یک ترمینال جدید باز کنید.
+
+۴. در CMD یا PowerShell جدید دستور زیر را اجرا کنید:
+
+```bash
+dot -V
+```
+
+اگر شماره نسخه نمایش داده شد، Graphviz درست نصب شده و در `Path` قرار دارد.
+
+۵. در پوشه پروژه، کتابخانه پایتون را نصب کنید:
+
+```bash
+python -m pip install graphviz
+```
+
+۶. برنامه را اجرا کنید:
+
+```bash
+python builder.py
+```
+
+## نصب در سیستم‌عامل‌های دیگر
+
+- اوبونتو و دبیان: `sudo apt install graphviz`
+- فدورا: `sudo dnf install graphviz`
+- macOS با Homebrew: `brew install graphviz`
+
+بعد از نصب نرم‌افزار اصلی، کتابخانه پایتون را با `python -m pip install graphviz` نصب کنید. در همه سیستم‌عامل‌ها دستور `dot -V` باید نسخه Graphviz را نشان دهد.
+
+## اجرای برنامه
+
+در پوشه پروژه اجرا کنید:
+
+```bash
+python builder.py
+```
+
+برنامه فایل `Buildfile` را می‌خواند، الگوریتم‌ها و نتیجه‌ها را در ترمینال نشان می‌دهد و در پایان گراف وابستگی را با نمایشگر پیش‌فرض سیستم باز می‌کند. گره‌ها و یال‌های مسیر بحرانی قرمز هستند. برای باز کردن گراف، Graphviz یک فایل تصویری خروجی تولید می‌کند؛ این فایل خروجی نمایشی است و لازم نیست آن را به‌عنوان بخشی از تحویل پروژه نگه دارید.
+
+## قالب فایل Buildfile
+
+هر خط به این شکل نوشته می‌شود:
+
 ```text
 target : dependency1 dependency2 | build_time
 ```
 
-The program reads the Buildfile and creates direct and reverse dependency
-graphs using linked nodes. It reports undefined targets, detects cycles,
-prints topological orders using Kahn and DFS, groups build layers, finds
-the critical path, calculates incremental rebuild targets, and supports
-`why` and `rdeps` queries.
+برای نمونه:
 
-Bonus features such as SCC, worker simulation, Gantt charts, and Graphviz
-output are not included.
+```text
+utils : src/utils.c | 2
+core : utils | 6
+net : utils core | 3
+ui : core src/ui.c | 5
+app : core ui net | 4
+```
+
+عدد بعد از `|` زمان ساخت هدف است. وابستگی‌ای که نام یک هدف تعریف‌شده نباشد و شبیه نام فایل باشد، به‌عنوان فایل ورودی در نظر گرفته می‌شود.
+
+## بخش‌های پیاده‌سازی‌شده
+
+- گراف جهت‌دار وابستگی‌ها با فهرست مجاورت مستقیم و معکوس
+- صف پیوندی که در خود پروژه پیاده‌سازی شده است
+- مرتب‌سازی توپولوژیک با الگوریتم کان و DFS
+- تشخیص دور در گراف با سه رنگ DFS
+- گروه‌بندی هدف‌ها در لایه‌های ساخت
+- محاسبه مسیر بحرانی با برنامه‌ریزی پویا
+- نمایش مسیر وابستگی با `why` و هدف‌های وابسته با `rdeps`
+- پیدا کردن هدف‌هایی که پس از تغییر یک فایل باید دوباره ساخته شوند
+- رسم گراف با Graphviz و مشخص کردن مسیر بحرانی با رنگ قرمز
+
+## اجرای آزمون‌ها
+
+```bash
+python -m unittest -v
+```
+
+## کتابخانه‌ها
+
+از کتابخانه آماده برای گراف، صف یا مرتب‌سازی توپولوژیک استفاده نشده است. صف و فهرست‌های مجاورت در همین پروژه پیاده‌سازی شده‌اند. تنها وابستگی خارجی پایتون برای رسم گراف، کتابخانه `graphviz` است. خود نرم‌افزار Graphviz نیز باید جداگانه روی سیستم نصب باشد.

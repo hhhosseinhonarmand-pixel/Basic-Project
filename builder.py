@@ -1,11 +1,10 @@
-import os
-import sys
+from graphviz import Digraph
 
 
-class Edge:
-    def __init__(self, name, next_edge=None):
-        self.name = name
-        self.next = next_edge
+class Node:
+    def __init__(self, value, next_node=None):
+        self.value = value
+        self.next = next_node
 
 
 class Queue:
@@ -14,132 +13,117 @@ class Queue:
         self.last = None
 
     def put(self, value):
-        node = Edge(value)
-
+        node = Node(value)
         if self.last is None:
             self.first = node
         else:
             self.last.next = node
-
         self.last = node
 
     def put_sorted(self, value):
-        node = Edge(value)
-
-        if self.first is None or value < self.first.name:
+        node = Node(value)
+        if self.first is None or value < self.first.value:
             node.next = self.first
             self.first = node
-
             if self.last is None:
                 self.last = node
-
             return
 
         current = self.first
-
-        while current.next is not None and current.next.name < value:
+        while current.next and current.next.value < value:
             current = current.next
-
         node.next = current.next
         current.next = node
-
         if node.next is None:
             self.last = node
 
     def get(self):
-        value = self.first.name
+        value = self.first.value
         self.first = self.first.next
-
         if self.first is None:
             self.last = None
-
         return value
 
     def empty(self):
         return self.first is None
 
 
-def read_file(path):
-    times = {}
-    files = {}
-    graph = {}
-    reverse = {}
-
-    with open(path, encoding="utf-8") as file:
-        for line in file:
-            line = line.split("#")[0].strip()
-
-            if not line:
-                continue
-
-            left, right = line.split(":")
-            deps, duration = right.split("|")
-            name = left.strip()
-
-            if name in times:
-                raise ValueError("Repeated target: " + name)
-
-            times[name] = int(duration.strip())
-            files[name] = deps.split()
-            graph[name] = None
-            reverse[name] = None
-
-    for name in times:
-        for dep in files[name]:
-            if dep in times:
-                graph[name] = Edge(dep, graph[name])
-                reverse[dep] = Edge(name, reverse[dep])
-
-    return times, files, graph, reverse
+def add_edge(graph, start, end):
+    graph[start] = Node(end, graph[start])
 
 
 def neighbors(graph, name):
     result = []
-    edge = graph[name]
-
-    while edge is not None:
-        result.append(edge.name)
-        edge = edge.next
-
-    return result
+    current = graph[name]
+    while current:
+        result.append(current.value)
+        current = current.next
+    return sorted(result)
 
 
-def kahn(times, graph, reverse):
+def read_buildfile(filename):
+    durations = {}
+    dependencies = {}
+    source_files = {}
+    undefined = []
+
+    with open(filename, encoding="utf-8") as file:
+        for line in file:
+            line = line.split("#", 1)[0].strip()
+            if not line:
+                continue
+
+            target, right = line.split(":")
+            deps_text, time_text = right.split("|")
+            target = target.strip()
+            durations[target] = int(time_text.strip())
+            dependencies[target] = deps_text.split()
+
+    graph = {name: None for name in durations}
+    reverse = {name: None for name in durations}
+
+    for target, deps in dependencies.items():
+        source_files[target] = []
+        for dep in deps:
+            if dep in durations:
+                add_edge(graph, target, dep)
+                add_edge(reverse, dep, target)
+            elif "." in dep or "/" in dep or "\\" in dep:
+                source_files[target].append(dep)
+            else:
+                undefined.append((target, dep))
+
+    return durations, dependencies, source_files, graph, reverse, undefined
+
+
+def kahn_sort(durations, graph, reverse):
     degree = {}
     queue = Queue()
 
-    for name in sorted(times):
+    for name in durations:
         degree[name] = len(neighbors(graph, name))
-
         if degree[name] == 0:
             queue.put_sorted(name)
 
     order = []
-
     while not queue.empty():
         name = queue.get()
         order.append(name)
-
-        for child in sorted(neighbors(reverse, name)):
+        for child in neighbors(reverse, name):
             degree[child] -= 1
-
             if degree[child] == 0:
                 queue.put_sorted(child)
 
-    if len(order) != len(times):
+    if len(order) != len(durations):
         return None
-
     return order
 
 
-def dfs_sort(times, graph):
-    color = {}
+def dfs_sort(durations, graph):
+    color = {name: 0 for name in durations}
     order = []
     path = []
     cycle = []
-
-    for name in times:
-        color[name] = 0
 
     def visit(name):
         color[name] = 1
@@ -159,109 +143,49 @@ def dfs_sort(times, graph):
         order.append(name)
         return True
 
-    for name in sorted(times):
-        if color[name] == 0:
-            if not visit(name):
-                return None, cycle
+    for name in sorted(durations):
+        if color[name] == 0 and not visit(name):
+            return None, cycle
 
     return order, cycle
 
 
-def layers(times, graph, reverse):
-    degree = {}
-    current = []
+def build_layers(order, reverse):
+    level = {name: 0 for name in order}
 
-    for name in times:
-        degree[name] = len(neighbors(graph, name))
+    for name in order:
+        for child in neighbors(reverse, name):
+            level[child] = max(level[child], level[name] + 1)
 
-        if degree[name] == 0:
-            current.append(name)
-
-    result = []
-    count = 0
-
-    while current:
-        current.sort()
-        result.append(current)
-        following = []
-
-        for name in current:
-            count += 1
-
-            for child in neighbors(reverse, name):
-                degree[child] -= 1
-
-                if degree[child] == 0:
-                    following.append(child)
-
-        current = following
-
-    if count != len(times):
-        return None
-
+    result = [[] for _ in range(max(level.values(), default=-1) + 1)]
+    for name in sorted(order):
+        result[level[name]].append(name)
     return result
 
 
-def critical_path(order, times, graph):
+def critical_path(order, durations, graph):
     best = {}
     parent = {}
 
     for name in order:
-        best[name] = times[name]
+        best[name] = durations[name]
         parent[name] = None
-
         for dep in neighbors(graph, name):
-            value = best[dep] + times[name]
-
+            value = best[dep] + durations[name]
             if value > best[name]:
                 best[name] = value
                 parent[name] = dep
 
-    end = order[0]
-
-    for name in order:
-        if best[name] > best[end]:
-            end = name
-
+    end = max(sorted(order), key=lambda name: best[name])
     path = []
-
     while end is not None:
         path.append(end)
         end = parent[end]
-
     path.reverse()
     return path, best[path[-1]]
 
 
-def rebuild(changed, order, files, reverse):
-    queue = Queue()
-    found = []
-
-    for name in files:
-        for item in changed:
-            if item in files[name]:
-                queue.put(name)
-                found.append(name)
-                break
-
-    while not queue.empty():
-        name = queue.get()
-
-        for child in neighbors(reverse, name):
-            if child not in found:
-                found.append(child)
-                queue.put(child)
-
-    result = []
-
-    for name in order:
-        if name in found:
-            result.append(name)
-
-    return result
-
-
-def why(start, end, graph):
+def find_why(start, end, graph):
     if start not in graph or end not in graph:
         return []
 
@@ -271,75 +195,131 @@ def why(start, end, graph):
 
     while not queue.empty():
         name = queue.get()
-
         if name == end:
-            path = []
-
-            while name is not None:
-                path.append(name)
-                name = parent[name]
-
-            return path[::-1]
-
+            break
         for dep in neighbors(graph, name):
             if dep not in parent:
                 parent[dep] = name
                 queue.put(dep)
 
-    return []
+    if end not in parent:
+        return []
+
+    path = []
+    current = end
+    while current is not None:
+        path.append(current)
+        current = parent[current]
+    return list(reversed(path))
 
 
-def rdeps(start, reverse):
+def reverse_dependencies(start, reverse):
     if start not in reverse:
         return []
 
     queue = Queue()
     queue.put(start)
-    found = []
+    found = {start: True}
+    result = []
 
     while not queue.empty():
         name = queue.get()
-
         for child in neighbors(reverse, name):
             if child not in found:
-                found.append(child)
+                found[child] = True
+                result.append(child)
+                queue.put(child)
+    return sorted(result)
+
+
+def incremental_build(changed_file, order, source_files, reverse):
+    queue = Queue()
+    affected = {}
+
+    for target, files in source_files.items():
+        if changed_file in files:
+            affected[target] = True
+            queue.put(target)
+
+    while not queue.empty():
+        name = queue.get()
+        for child in neighbors(reverse, name):
+            if child not in affected:
+                affected[child] = True
                 queue.put(child)
 
-    return sorted(found)
+    return [name for name in order if name in affected]
+
+
+def show_graph(durations, source_files, reverse, path):
+    critical_nodes = set(path)
+    critical_edges = set(zip(path, path[1:]))
+    graph = Digraph("dependency_graph", format="png")
+    graph.attr(rankdir="LR")
+
+    for name in sorted(durations):
+        color = "red" if name in critical_nodes else "lightblue"
+        graph.node(name, label=f"{name} ({durations[name]})", style="filled", fillcolor=color)
+
+    for target, files in source_files.items():
+        for filename in files:
+            graph.node(filename, shape="note", style="filled", fillcolor="lightyellow")
+            graph.edge(filename, target, style="dashed", color="gray")
+
+    for prerequisite in sorted(reverse):
+        for target in neighbors(reverse, prerequisite):
+            color = "red" if (prerequisite, target) in critical_edges else "black"
+            width = "2.5" if color == "red" else "1"
+            graph.edge(prerequisite, target, color=color, penwidth=width)
+
+    graph.view(cleanup=True)
 
 
 def main():
-    folder = os.path.dirname(os.path.abspath(__file__))
-    times, files, graph, reverse = read_file(os.path.join(folder, "Buildfile"))
+    durations, dependencies, source_files, graph, reverse, undefined = read_buildfile("Buildfile")
 
-    for target in files:
-        for dependency in files[target]:
-            if dependency not in times and "." not in dependency and "/" not in dependency and "\\" not in dependency:
-                print("Undefined target:", target, "->", dependency)
+    print("\n--- برنامه ساخت پروژه ---")
 
-    order = kahn(times, graph, reverse)
-    dfs_order, cycle = dfs_sort(times, graph)
-
-    if order is None:
-        print("Cycle:", " -> ".join(cycle))
+    if undefined:
+        print("وابستگی تعریف نشده:")
+        for target, dep in undefined:
+            print(target, "به", dep, "وابسته است؛ اما", dep, "تعریف نشده است.")
         return
 
-    level = layers(times, graph, reverse)
-    path, duration = critical_path(order, times, graph)
+    order = kahn_sort(durations, graph, reverse)
+    dfs_order, cycle = dfs_sort(durations, graph)
 
-    changed = ["src/ui.c"]
-    if "--changed" in sys.argv:
-        index = sys.argv.index("--changed")
-        changed = sys.argv[index + 1].split(",")
+    if order is None:
+        print("خطا: در گراف وابستگی دور وجود دارد:")
+        print(" -> ".join(cycle))
+        return
 
-    print("Order:", ", ".join(order))
-    print("DFS:", ", ".join(dfs_order))
-    print("Layers:", level)
-    print("Critical path:", " -> ".join(path), "(", duration, ")")
-    print("Rebuild:", ", ".join(rebuild(changed, order, files, reverse)))
-    print("why app utils:", " -> ".join(why("app", "utils", graph)))
-    print("rdeps utils:", ", ".join(rdeps("utils", reverse)))
+    print("ترتیب ساخت با الگوریتم کان:")
+    print(" -> ".join(order))
 
+    print("\nترتیب ساخت با الگوریتم DFS:")
+    print(" -> ".join(dfs_order))
+
+    print("\nلایه های ساخت:")
+    for layer in build_layers(order, reverse):
+        print(layer)
+
+    path, total_time = critical_path(order, durations, graph)
+    print("\nمسیر بحرانی:")
+    print(" -> ".join(path))
+    print("زمان کل ساخت:", total_time)
+
+    print("\nچرا app به utils وابسته است؟")
+    print(" -> ".join(find_why("app", "utils", graph)))
+
+    print("\nهدف های وابسته به utils:")
+    print(", ".join(reverse_dependencies("utils", reverse)))
+
+    print("\nساخت دوباره پس از تغییر src/ui.c:")
+    print(", ".join(incremental_build("src/ui.c", order, source_files, reverse)))
+
+    print("\nگراف وابستگی باز می شود؛ مسیر بحرانی با رنگ قرمز مشخص شده است.")
+    show_graph(durations, source_files, reverse, path)
 
 
 if __name__ == "__main__":
